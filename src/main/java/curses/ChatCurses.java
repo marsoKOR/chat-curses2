@@ -3,8 +3,10 @@ package curses;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.minecraft.client.Minecraft;
-import net.minecraft.network.chat.Component;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.resources.Identifier;
 
 import javax.net.ssl.SSLSocketFactory;
 import java.io.*;
@@ -42,6 +44,8 @@ public class ChatCurses implements ClientModInitializer {
         Thread chat = new Thread(this::readChat, "chat-curses-twitch");
         chat.setDaemon(true);
         chat.start();
+        HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("chatcurses", "box"),
+                (graphics, delta) -> draw(graphics));
         ClientTickEvents.START_CLIENT_TICK.register(this::block);
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
         ClientLifecycleEvents.CLIENT_STOPPING.register(this::lift);
@@ -82,26 +86,39 @@ public class ChatCurses implements ClientModInitializer {
                 ticks = VOTE * 20;
             }
         }
-        if (ticks % 10 == 0) show(mc);
         ticks--;
     }
 
-    private void show(Minecraft mc) {
-        int seconds = ticks / 20;
-        String text;
+    private void draw(GuiGraphics g) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || (!voting && active == null && ticks <= 0)) return;
+        int x = 6, y = 6, w = 170;
+        int h = voting ? 76 : 40;
+        int seconds = (ticks + 19) / 20;
+
+        g.fill(x - 2, y - 2, x + w + 2, y + h + 2, 0xFFA45CFF); // border
+        g.fill(x, y, x + w, y + h, 0xE6160D26);                 // background
+
+        String title = voting ? "CHAT, CURSE ME!" : active != null ? "CURSED!" : "Curse lifted";
+        g.drawString(mc.font, title, x + 6, y + 6, 0xFFFFFFFF, true);
+        String time = seconds + "s";
+        g.drawString(mc.font, time, x + w - 6 - mc.font.width(time), y + 6, 0xFFBBBBBB, true);
+
         if (voting) {
-            StringBuilder b = new StringBuilder("Vote: ");
+            long total = Math.max(1, votes.size());
             for (int i = 0; i < 3; i++) {
-                b.append(i + 1).append(") ").append(options.get(i).label)
-                 .append(" [").append(count(i)).append("]  ");
+                int row = y + 20 + i * 18;
+                g.fill(x + 4, row, x + w - 4, row + 15, 0x33FFFFFF);
+                int bar = (int) ((w - 8) * count(i) / total);
+                g.fill(x + 4, row, x + 4 + bar, row + 15, 0xAAA45CFF);
+                g.drawString(mc.font, (i + 1) + "  " + options.get(i).label, x + 8, row + 4, 0xFFFFFFFF, true);
+                String n = String.valueOf(count(i));
+                g.drawString(mc.font, n, x + w - 8 - mc.font.width(n), row + 4, 0xFFFFFFFF, true);
             }
-            text = b.append(seconds).append("s").toString();
-        } else if (active != null) {
-            text = "CURSED: " + active.label + " " + seconds + "s";
         } else {
-            text = "Next vote in " + seconds + "s";
+            String text = active != null ? active.label : "Next vote soon";
+            g.drawString(mc.font, text, x + 6, y + 23, 0xFFFFDD55, true);
         }
-        mc.player.displayClientMessage(Component.literal(text), true);
     }
 
     private long count(int option) {
