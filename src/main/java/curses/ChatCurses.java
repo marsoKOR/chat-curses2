@@ -15,8 +15,8 @@ import java.util.regex.*;
 
 public class ChatCurses implements ClientModInitializer {
     static final String CHANNEL = "plmarso";
-    // Keep this false until server staff say the mod is allowed.
-    static final boolean ALLOW_MULTIPLAYER = false;
+    // Set to false to limit the mod to singleplayer.
+    static final boolean ALLOW_MULTIPLAYER = true;
     static final int VOTE = 30, CURSED = 60, REST = 20; // seconds
 
     enum Curse {
