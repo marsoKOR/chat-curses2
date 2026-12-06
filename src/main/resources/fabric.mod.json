@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "chatcurses",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "name": "Chat Curses",
   "description": "Twitch chat votes on curses.",
   "environment": "client",

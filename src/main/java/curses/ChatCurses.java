@@ -5,6 +5,11 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.network.chat.Component;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import com.mojang.brigadier.arguments.StringArgumentType;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.resources.Identifier;
 
@@ -16,7 +21,11 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.*;
 
 public class ChatCurses implements ClientModInitializer {
-    static final String CHANNEL = "plmarso";
+    /** Twitch channel to read votes from. Empty until the player sets it. */
+    static volatile String channel = "";
+    private static final java.nio.file.Path CONFIG =
+            net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir().resolve("chatcurses.txt");
+    private boolean asked = false;
     // Set to false to limit the mod to singleplayer.
     static final boolean ALLOW_MULTIPLAYER = true;
     static final int VOTE = 30, CURSED = 60, REST = 20; // seconds
@@ -41,6 +50,33 @@ public class ChatCurses implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
+        try {
+            if (java.nio.file.Files.exists(CONFIG)) {
+                String saved = cleanName(java.nio.file.Files.readString(CONFIG));
+                if (saved != null) channel = saved;
+            }
+        } catch (IOException e) {
+            System.out.println("Chat Curses: could not read config");
+        }
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, access) -> dispatcher.register(
+                ClientCommandManager.literal("curseschannel")
+                        .executes(c -> {
+                            c.getSource().sendFeedback(Component.literal(channel.isEmpty()
+                                    ? "No channel set. Use /curseschannel <twitch name>"
+                                    : "Reading votes from twitch.tv/" + channel));
+                            return 1;
+                        })
+                        .then(ClientCommandManager.argument("name", StringArgumentType.greedyString())
+                                .executes(c -> {
+                                    String name = cleanName(StringArgumentType.getString(c, "name"));
+                                    if (name == null) {
+                                        c.getSource().sendError(Component.literal("That is not a valid Twitch name"));
+                                        return 0;
+                                    }
+                                    setChannel(name);
+                                    c.getSource().sendFeedback(Component.literal("Now reading votes from twitch.tv/" + name));
+                                    return 1;
+                                }))));
         Thread chat = new Thread(this::readChat, "chat-curses-twitch");
         chat.setDaemon(true);
         chat.start();
@@ -49,6 +85,25 @@ public class ChatCurses implements ClientModInitializer {
         ClientTickEvents.START_CLIENT_TICK.register(this::block);
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
         ClientLifecycleEvents.CLIENT_STOPPING.register(this::lift);
+    }
+
+    /** Accepts "name", "#name" or a twitch.tv link. Returns null if it is not a valid name. */
+    static String cleanName(String raw) {
+        if (raw == null) return null;
+        String n = raw.trim().toLowerCase(Locale.ROOT);
+        int slash = n.lastIndexOf('/');
+        if (slash >= 0) n = n.substring(slash + 1);
+        if (n.startsWith("#") || n.startsWith("@")) n = n.substring(1);
+        return n.matches("[a-z0-9_]{3,25}") ? n : null;
+    }
+
+    static void setChannel(String name) {
+        channel = name;
+        try {
+            java.nio.file.Files.writeString(CONFIG, name);
+        } catch (IOException e) {
+            System.out.println("Chat Curses: could not save config");
+        }
     }
 
     private void block(Minecraft mc) {
@@ -61,8 +116,12 @@ public class ChatCurses implements ClientModInitializer {
     }
 
     private void tick(Minecraft mc) {
+        if (!asked && channel.isEmpty() && mc.screen instanceof TitleScreen) {
+            asked = true;
+            mc.setScreen(new ChannelScreen(mc.screen));
+        }
         block(mc);
-        if (mc.player == null || (!ALLOW_MULTIPLAYER && !mc.hasSingleplayerServer())) {
+        if (mc.player == null || channel.isEmpty() || (!ALLOW_MULTIPLAYER && !mc.hasSingleplayerServer())) {
             lift(mc);
             voting = false;
             ticks = 0;
@@ -151,14 +210,31 @@ public class ChatCurses implements ClientModInitializer {
 
     private void readChat() {
         while (true) {
+            if (channel.isEmpty()) {
+                try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
+                continue;
+            }
             try (var socket = SSLSocketFactory.getDefault().createSocket("irc.chat.twitch.tv", 6697);
                  var in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
                  var out = new PrintWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8))) {
+                socket.setSoTimeout(2000);
                 out.print("NICK justinfan" + (1000 + new Random().nextInt(9000)) + "\r\n");
-                out.print("JOIN #" + CHANNEL + "\r\n");
-                out.flush();
-                String line;
-                while ((line = in.readLine()) != null) {
+                String joined = "";
+                while (true) {
+                    if (!joined.equals(channel)) {
+                        if (!joined.isEmpty()) out.print("PART #" + joined + "\r\n");
+                        joined = channel;
+                        if (!joined.isEmpty()) out.print("JOIN #" + joined + "\r\n");
+                        votes.clear();
+                    }
+                    out.flush();
+                    String line;
+                    try {
+                        line = in.readLine();
+                    } catch (java.net.SocketTimeoutException e) {
+                        continue;
+                    }
+                    if (line == null) break;
                     if (line.startsWith("PING")) {
                         out.print("PONG :tmi.twitch.tv\r\n");
                         out.flush();
