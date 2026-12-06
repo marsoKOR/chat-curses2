@@ -5,6 +5,6 @@
   "name": "Chat Curses",
   "description": "Twitch chat votes on curses.",
   "environment": "client",
-  "entrypoints": { "client": ["curses.ChatCurses", "curses.AiSong"] },
+  "entrypoints": { "client": ["curses.ChatCurses"] },
   "depends": { "fabricloader": ">=0.20.1", "minecraft": "~1.21.11", "java": ">=21", "fabric-api": "*" }
 }
